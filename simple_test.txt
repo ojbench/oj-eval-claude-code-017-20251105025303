@@ -1,0 +1,3 @@
+add_train -i TEST -n 2 -m 100 -s A|B -p 100 -x 10:00 -t 60 -o _ -d 06-01|06-30 -y G
+query_train -i TEST -d 06-15
+exit

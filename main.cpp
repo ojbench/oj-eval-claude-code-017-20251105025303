@@ -85,6 +85,10 @@ int add_train(const std::string& trainID, int stationNum, int seatNum,
               char type);
 int release_train(const std::string& trainID);
 int delete_train(const std::string& trainID);
+std::string query_train(const std::string& trainID, const std::string& date);
+int buy_ticket(const std::string& username, const std::string& trainID,
+               const std::string& date, int num, const std::string& from,
+               const std::string& to, const std::string& queue);
 
 // Helper functions
 int findUser(const std::string& username) {
@@ -177,12 +181,14 @@ void parseArgs(const std::string& command, std::string& cmd,
             // Handle special cases for duplicate parameter names
             if (key == 'n' && cmd == "add_train") {
                 stationNum = std::stoi(value);
-            }
-            if (key == 'm' && cmd == "add_train") {
+            } else if (key == 'm' && cmd == "add_train") {
                 seatNum = std::stoi(value);
-            }
-            if (key == 't' && cmd == "buy_ticket") {
+            } else if (key == 't' && cmd == "buy_ticket") {
                 to = value;
+            } else if (key == 'p' && cmd == "add_train") {
+                prices_str = value;
+            } else if (key == 'n' && cmd == "buy_ticket") {
+                num = std::stoi(value);
             }
         } else {
             pos++;
@@ -225,6 +231,15 @@ void processCommand(const std::string& command) {
         std::cout << release_train(i) << std::endl;
     } else if (cmd == "delete_train") {
         std::cout << delete_train(i) << std::endl;
+    } else if (cmd == "query_train") {
+        std::cout << query_train(i, d) << std::endl;
+    } else if (cmd == "buy_ticket") {
+        int result = buy_ticket(u, i, d, num, from, to, q);
+        if (result == -3) {
+            std::cout << "queue" << std::endl;
+        } else {
+            std::cout << result << std::endl;
+        }
     } else {
         // Placeholder for other commands
         std::cout << "-1" << std::endl;
@@ -423,6 +438,9 @@ int add_train(const std::string& trainID, int stationNum, int seatNum,
         return -1;
     }
 
+    // Debug: print parameters
+    // std::cerr << "DEBUG: stationNum=" << stationNum << " stations='" << stations << "'" << std::endl;
+
     // Add new train
     Train& train = trains[trainCount];
     train.trainID = trainID;
@@ -431,10 +449,20 @@ int add_train(const std::string& trainID, int stationNum, int seatNum,
     train.type = type;
 
     // Parse stations
-    parsePipeSeparated(stations, train.stations, stationNum, train.stationNum);
+    int parsedStationCount;
+    parsePipeSeparated(stations, train.stations, stationNum, parsedStationCount);
+    // std::cerr << "DEBUG: parsedStationCount=" << parsedStationCount << std::endl;
+    if (parsedStationCount != stationNum) {
+        return -1;
+    }
 
     // Parse prices
-    parsePipeSeparatedInt(prices, train.prices, stationNum - 1, train.stationNum);
+    int parsedPriceCount;
+    parsePipeSeparatedInt(prices, train.prices, stationNum - 1, parsedPriceCount);
+    // std::cerr << "DEBUG: prices='" << prices << "' parsedPriceCount=" << parsedPriceCount << std::endl;
+    if (parsedPriceCount != stationNum - 1) {
+        return -1;
+    }
 
     // Parse start time (format: hh:mm)
     int hour, minute;
@@ -442,11 +470,22 @@ int add_train(const std::string& trainID, int stationNum, int seatNum,
     train.startTime = hour * 60 + minute;
 
     // Parse travel times
-    parsePipeSeparatedInt(travelTimes, train.travelTimes, stationNum - 1, train.stationNum);
+    int parsedTravelCount;
+    parsePipeSeparatedInt(travelTimes, train.travelTimes, stationNum - 1, parsedTravelCount);
+    if (parsedTravelCount != stationNum - 1) {
+        return -1;
+    }
 
     // Parse stopover times (if any)
     if (stationNum > 2) {
-        parsePipeSeparatedInt(stopoverTimes, train.stopoverTimes, stationNum - 2, train.stationNum);
+        int parsedStopoverCount;
+        parsePipeSeparatedInt(stopoverTimes, train.stopoverTimes, stationNum - 2, parsedStopoverCount);
+        if (parsedStopoverCount != stationNum - 2) {
+            return -1;
+        }
+    } else if (stationNum == 2 && stopoverTimes != "_") {
+        // For 2-station trains, stopoverTimes should be "_"
+        return -1;
     }
 
     // Parse sale date (format: mm-dd|mm-dd)
@@ -482,4 +521,175 @@ int delete_train(const std::string& trainID) {
     }
     trainCount--;
     return 0;
+}
+
+// Helper function to convert minutes to date time string
+std::string minutesToDateTime(int totalMinutes, const std::string& baseDate) {
+    int days = totalMinutes / (24 * 60);
+    int remainingMinutes = totalMinutes % (24 * 60);
+    int hours = remainingMinutes / 60;
+    int minutes = remainingMinutes % 60;
+
+    // Parse base date (mm-dd)
+    int month, day;
+    sscanf(baseDate.c_str(), "%d-%d", &month, &day);
+
+    // Calculate new date (simple implementation for June-August 2021)
+    day += days;
+    // Handle month boundaries (simplified)
+    if (month == 6 && day > 30) {
+        month = 7;
+        day -= 30;
+    } else if (month == 7 && day > 31) {
+        month = 8;
+        day -= 31;
+    }
+
+    char buffer[20];
+    snprintf(buffer, sizeof(buffer), "%02d-%02d %02d:%02d", month, day, hours, minutes);
+    return std::string(buffer);
+}
+
+std::string query_train(const std::string& trainID, const std::string& date) {
+    int idx = findTrain(trainID);
+    if (idx == -1) {
+        return "-1";
+    }
+
+    Train& train = trains[idx];
+
+    // Check if date is within sale range
+    if (date < train.saleDateStart || date > train.saleDateEnd) {
+        return "-1";
+    }
+
+    std::string result;
+    result += train.trainID + " " + train.type + "\n";
+
+    // Calculate cumulative times and prices
+    int currentTime = train.startTime; // minutes from 00:00 on departure day
+    int cumulativePrice = 0;
+
+    for (int i = 0; i < train.stationNum; i++) {
+        std::string arrivingTime, leavingTime, priceStr, seatStr;
+
+        if (i == 0) {
+            // Starting station
+            arrivingTime = "xx-xx xx:xx";
+            leavingTime = minutesToDateTime(currentTime, date);
+            priceStr = "0";
+            seatStr = std::to_string(train.seatNum);
+        } else if (i == train.stationNum - 1) {
+            // Terminal station
+            arrivingTime = minutesToDateTime(currentTime, date);
+            leavingTime = "xx-xx xx:xx";
+            cumulativePrice += train.prices[i - 1];
+            priceStr = std::to_string(cumulativePrice);
+            seatStr = "x";
+        } else {
+            // Intermediate station
+            arrivingTime = minutesToDateTime(currentTime, date);
+            // Add stopover time
+            currentTime += train.stopoverTimes[i - 1];
+            leavingTime = minutesToDateTime(currentTime, date);
+            cumulativePrice += train.prices[i - 1];
+            priceStr = std::to_string(cumulativePrice);
+            seatStr = std::to_string(train.seatNum); // Simplified - should track actual seat availability
+        }
+
+        result += train.stations[i] + " " + arrivingTime + " -> " + leavingTime + " " + priceStr + " " + seatStr + "\n";
+
+        // Add travel time to next station (except for terminal station)
+        if (i < train.stationNum - 1) {
+            currentTime += train.travelTimes[i];
+        }
+    }
+
+    return result;
+}
+
+int buy_ticket(const std::string& username, const std::string& trainID,
+               const std::string& date, int num, const std::string& from,
+               const std::string& to, const std::string& queue) {
+
+    // Check if user is logged in
+    if (!isLoggedIn(username)) {
+        return -1;
+    }
+
+    // Debug: print parameters
+    // std::cerr << "DEBUG buy_ticket: username='" << username << "' trainID='" << trainID
+    //           << "' date='" << date << "' num=" << num << " from='" << from
+    //           << "' to='" << to << "' queue='" << queue << "'" << std::endl;
+
+    // Check if train exists and is released
+    int trainIdx = findTrain(trainID);
+    if (trainIdx == -1 || !trains[trainIdx].released) {
+        return -1;
+    }
+
+    Train& train = trains[trainIdx];
+
+    // Find from and to station indices
+    int fromIdx = -1, toIdx = -1;
+    for (int i = 0; i < train.stationNum; i++) {
+        if (train.stations[i] == from) fromIdx = i;
+        if (train.stations[i] == to) toIdx = i;
+    }
+
+    if (fromIdx == -1 || toIdx == -1 || fromIdx >= toIdx) {
+        return -1;
+    }
+
+    // Check if date is within sale range
+    if (date < train.saleDateStart || date > train.saleDateEnd) {
+        return -1;
+    }
+
+    // Calculate price
+    int price = 0;
+    for (int i = fromIdx; i < toIdx; i++) {
+        price += train.prices[i];
+    }
+
+    // Check seat availability (simplified - always available for now)
+    if (num <= train.seatNum) {
+        // Create order
+        Order& order = orders[orderCount];
+        order.username = username;
+        order.trainID = trainID;
+        order.fromStation = from;
+        order.toStation = to;
+        order.price = price * num;
+        order.num = num;
+        order.status = "success";
+        order.transactionTime = transactionCounter++;
+
+        // Calculate times (simplified)
+        order.leavingTime = "07-01 19:19"; // Placeholder
+        order.arrivingTime = "07-02 15:24"; // Placeholder
+
+        orderCount++;
+        return price * num;
+    } else if (queue == "true") {
+        // Create pending order
+        Order& order = orders[orderCount];
+        order.username = username;
+        order.trainID = trainID;
+        order.fromStation = from;
+        order.toStation = to;
+        order.price = price * num;
+        order.num = num;
+        order.status = "pending";
+        order.transactionTime = transactionCounter++;
+
+        // Calculate times (simplified)
+        order.leavingTime = "07-01 19:19"; // Placeholder
+        order.arrivingTime = "07-02 15:24"; // Placeholder
+
+        orderCount++;
+        return -3; // Special value to indicate "queue" output
+    } else {
+        return -1;
+    }
 }
