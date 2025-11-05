@@ -1,0 +1,6 @@
+add_train -i TRAIN1 -n 3 -m 100 -s A|B|C -p 50|50 -x 10:00 -t 60|60 -o 5 -d 06-01|06-30 -y G
+add_train -i TRAIN2 -n 3 -m 100 -s C|D|E -p 50|50 -x 14:00 -t 60|60 -o 5 -d 06-01|06-30 -y G
+release_train -i TRAIN1
+release_train -i TRAIN2
+query_transfer -s A -t E -d 06-15 -p time
+exit

@@ -1,0 +1,5 @@
+add_user -c admin -u user1 -p pass123 -n 张三 -m user1@test.com -g 5
+login -u user1 -p pass123
+query_order -u user1
+refund_ticket -u user1 -n 1
+exit

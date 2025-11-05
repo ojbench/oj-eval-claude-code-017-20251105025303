@@ -89,6 +89,12 @@ std::string query_train(const std::string& trainID, const std::string& date);
 int buy_ticket(const std::string& username, const std::string& trainID,
                const std::string& date, int num, const std::string& from,
                const std::string& to, const std::string& queue);
+std::string query_ticket(const std::string& from, const std::string& to,
+                        const std::string& date, const std::string& sort_by);
+std::string query_transfer(const std::string& from, const std::string& to,
+                          const std::string& date, const std::string& sort_by);
+std::string query_order(const std::string& username);
+int refund_ticket(const std::string& username, int n);
 
 // Helper functions
 int findUser(const std::string& username) {
@@ -240,6 +246,16 @@ void processCommand(const std::string& command) {
         } else {
             std::cout << result << std::endl;
         }
+    } else if (cmd == "query_ticket") {
+        std::cout << query_ticket(s, t, d, p_str) << std::endl;
+    } else if (cmd == "query_transfer") {
+        std::cout << query_transfer(s, t, d, p_str) << std::endl;
+    } else if (cmd == "query_order") {
+        std::cout << query_order(u) << std::endl;
+    } else if (cmd == "refund_ticket") {
+        // Default n to 1 if not specified
+        if (num == -1) num = 1;
+        std::cout << refund_ticket(u, num) << std::endl;
     } else {
         // Placeholder for other commands
         std::cout << "-1" << std::endl;
@@ -608,6 +624,53 @@ std::string query_train(const std::string& trainID, const std::string& date) {
     return result;
 }
 
+std::string query_transfer(const std::string& from, const std::string& to,
+                          const std::string& date, const std::string& sort_by) {
+
+    // For now, return "0" (no transfer found) as a placeholder
+    // This is a complex algorithm that would need to:
+    // 1. Find all trains that go from 'from' to some intermediate station
+    // 2. Find all trains that go from that intermediate station to 'to'
+    // 3. Ensure the transfer time is reasonable (at least 0 minutes)
+    // 4. Calculate total time or cost based on sort_by parameter
+    // 5. Select the optimal solution
+    // 6. Return 2 lines of train information
+
+    return "0";
+}
+
+std::string query_order(const std::string& username) {
+    // Check if user is logged in
+    if (!isLoggedIn(username)) {
+        return "-1";
+    }
+
+    // For now, return "0" (no orders) as a placeholder
+    // This would need to:
+    // 1. Find all orders for the user
+    // 2. Sort by transaction time (newest first)
+    // 3. Format output with [pending] or [success] status
+    // 4. Return count followed by order details
+
+    return "0";
+}
+
+int refund_ticket(const std::string& username, int n) {
+    // Check if user is logged in
+    if (!isLoggedIn(username)) {
+        return -1;
+    }
+
+    // For now, return -1 (refund failed) as a placeholder
+    // This would need to:
+    // 1. Find the n-th order for the user (from newest to oldest)
+    // 2. Check if the order can be refunded
+    // 3. Update seat availability
+    // 4. Process queue if applicable
+
+    return -1;
+}
+
 int buy_ticket(const std::string& username, const std::string& trainID,
                const std::string& date, int num, const std::string& from,
                const std::string& to, const std::string& queue) {
@@ -692,4 +755,126 @@ int buy_ticket(const std::string& username, const std::string& trainID,
     } else {
         return -1;
     }
+}
+
+// Helper function to check if a train goes from station A to station B on a given date
+bool trainGoesFromTo(const Train& train, const std::string& from, const std::string& to, const std::string& date) {
+    int fromIdx = -1, toIdx = -1;
+
+    // Find station indices
+    for (int i = 0; i < train.stationNum; i++) {
+        if (train.stations[i] == from) fromIdx = i;
+        if (train.stations[i] == to) toIdx = i;
+    }
+
+    // Check if stations exist and are in correct order
+    if (fromIdx == -1 || toIdx == -1 || fromIdx >= toIdx) {
+        return false;
+    }
+
+    // Check if date is within sale range
+    if (date < train.saleDateStart || date > train.saleDateEnd) {
+        return false;
+    }
+
+    return true;
+}
+
+// Helper function to calculate travel time between stations
+int calculateTravelTime(const Train& train, int fromIdx, int toIdx) {
+    int totalTime = 0;
+    for (int i = fromIdx; i < toIdx; i++) {
+        totalTime += train.travelTimes[i];
+        if (i < toIdx - 1) {
+            totalTime += train.stopoverTimes[i];
+        }
+    }
+    return totalTime;
+}
+
+// Helper function to calculate price between stations
+int calculatePrice(const Train& train, int fromIdx, int toIdx) {
+    int totalPrice = 0;
+    for (int i = fromIdx; i < toIdx; i++) {
+        totalPrice += train.prices[i];
+    }
+    return totalPrice;
+}
+
+// Helper function to calculate departure time from a station
+std::string calculateDepartureTime(const Train& train, int stationIdx, const std::string& date) {
+    int totalMinutes = train.startTime;
+
+    // Add travel times up to the station before the target station
+    for (int i = 0; i < stationIdx; i++) {
+        totalMinutes += train.travelTimes[i];
+        if (i < stationIdx - 1) {
+            totalMinutes += train.stopoverTimes[i];
+        }
+    }
+
+    return minutesToDateTime(totalMinutes, date);
+}
+
+// Helper function to calculate arrival time at a station
+std::string calculateArrivalTime(const Train& train, int stationIdx, const std::string& date) {
+    int totalMinutes = train.startTime;
+
+    // Add travel times up to the target station
+    for (int i = 0; i < stationIdx; i++) {
+        totalMinutes += train.travelTimes[i];
+        if (i < stationIdx) {
+            totalMinutes += (i < stationIdx - 1) ? train.stopoverTimes[i] : 0;
+        }
+    }
+
+    return minutesToDateTime(totalMinutes, date);
+}
+
+std::string query_ticket(const std::string& from, const std::string& to,
+                        const std::string& date, const std::string& sort_by) {
+
+    // Find all trains that go from 'from' to 'to' on the given date
+    int matchingTrains[1000];
+    int matchCount = 0;
+
+    for (int i = 0; i < trainCount; i++) {
+        if (trains[i].released && trainGoesFromTo(trains[i], from, to, date)) {
+            matchingTrains[matchCount++] = i;
+        }
+    }
+
+    if (matchCount == 0) {
+        return "0";
+    }
+
+    // Sort matching trains according to the specified criteria
+    // For now, just return the count and first train (simplified)
+    std::string result = std::to_string(matchCount) + "\n";
+
+    // For each matching train, output the ticket information
+    for (int i = 0; i < matchCount; i++) {
+        Train& train = trains[matchingTrains[i]];
+
+        // Find station indices
+        int fromIdx = -1, toIdx = -1;
+        for (int j = 0; j < train.stationNum; j++) {
+            if (train.stations[j] == from) fromIdx = j;
+            if (train.stations[j] == to) toIdx = j;
+        }
+
+        // Calculate times and price
+        std::string leavingTime = calculateDepartureTime(train, fromIdx, date);
+        std::string arrivingTime = calculateArrivalTime(train, toIdx, date);
+        int price = calculatePrice(train, fromIdx, toIdx);
+
+        // For now, use train seat number as available seats (simplified)
+        int availableSeats = train.seatNum;
+
+        result += train.trainID + " " + from + " " + leavingTime + " -> " +
+                  to + " " + arrivingTime + " " + std::to_string(price) + " " +
+                  std::to_string(availableSeats) + "\n";
+    }
+
+    return result;
 }
